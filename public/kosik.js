@@ -128,7 +128,31 @@
     return { mode: "per-item", buttons: buttons, note: note };
   }
 
-  var api = { CATALOG: CATALOG, TALLY_URL: TALLY_URL, cleanCart: cleanCart, addItem: addItem, removeItem: removeItem, total: total, bundleSavings: bundleSavings, swapToBundle: swapToBundle, paymentOptions: paymentOptions };
+  /*
+   * Odkaz do Tally s předvyplněnými položkami a částkou z košíku.
+   * Parametry musí v Tally formuláři existovat jako hidden fields
+   * (polozky, castka, produkt) a pole Produkt / Položky z košíku
+   * musí mít nastavenou výchozí odpověď z těchto hidden fields,
+   * jinak je Tally ignoruje a částka zůstane výchozí 299 Kč.
+   * Produkt odpovídá volbám ve formuláři; pro součty mimo
+   * 299/499/798 Kč se produkt neposílá a platba kartou ve
+   * formuláři pro ně nestačí – platí se po položkách / převodem.
+   */
+  function tallyUrl(cart) {
+    cart = cleanCart(cart);
+    if (!cart.length) return TALLY_URL;
+    var sum = total(cart);
+    var items = cart.map(function (id) { return CATALOG[id].name + " – " + CATALOG[id].price + " Kč"; }).join("; ");
+    var product = sum === 299 ? "Jeden prompt – 299 Kč"
+      : sum === 499 ? "Balíček dvou promptů nebo pomoc při nastavení – 499 Kč"
+      : sum === 798 ? "Prompt + pomoc při nastavení – 798 Kč"
+      : null;
+    var params = ["polozky=" + encodeURIComponent(items), "castka=" + sum];
+    if (product) params.push("produkt=" + encodeURIComponent(product));
+    return TALLY_URL + "?" + params.join("&");
+  }
+
+  var api = { CATALOG: CATALOG, TALLY_URL: TALLY_URL, cleanCart: cleanCart, addItem: addItem, removeItem: removeItem, total: total, bundleSavings: bundleSavings, swapToBundle: swapToBundle, paymentOptions: paymentOptions, tallyUrl: tallyUrl };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; }
   if (typeof document === "undefined") return;
 
@@ -249,11 +273,11 @@
     h.textContent = "Objednávka a platba";
     checkout.appendChild(h);
     var step1 = document.createElement("p");
-    step1.textContent = "1. Nejdřív vyplň objednávkový formulář, přečti si v něm podmínky a uveď položky a celkovou částku z košíku (" + fmt(total(cart)) + "). Ve formuláři si můžeš zvolit i platební údaje e-mailem pro převod s QR kódem.";
+    step1.textContent = "1. Nejdřív vyplň objednávkový formulář a přečti si v něm podmínky. Položky a celková částka z košíku (" + fmt(total(cart)) + ") se do formuláře předvyplní, jen je zkontroluj. Ve formuláři si můžeš zvolit i platební údaje e-mailem pro převod s QR kódem.";
     checkout.appendChild(step1);
     var formBtn = document.createElement("a");
     formBtn.className = "btn";
-    formBtn.href = TALLY_URL;
+    formBtn.href = tallyUrl(cart);
     formBtn.textContent = "1. Vyplnit objednávkový formulář";
     checkout.appendChild(formBtn);
     var step2 = document.createElement("p");
@@ -285,7 +309,18 @@
     root.appendChild(clear);
   }
 
-  function renderAll() { renderNav(); renderAddButtons(); renderCartPage(); }
+  /* Přímé odkazy na formulář na stránkách promptů/balíčků nesmí vést
+   * na výchozí částku 299 Kč: předvyplní se z košíku, a když je košík
+   * prázdný, podle stránky (balíček = 499 Kč, prompt = 299 Kč). */
+  function renderTallyLinks() {
+    var byPath = { "/osvc": ["osvc"], "/dpc": ["dpc"], "/kung-fu": ["kung-fu"], "/kvantove-vrstvy": ["kvantove-vrstvy"], "/balicek": ["balicek-osvc-dpc"] };
+    var fallback = byPath[window.location.pathname.replace(/\.html$/, "")] || [];
+    var effective = cart.length ? cart : fallback;
+    if (!effective.length) return;
+    document.querySelectorAll('a[href^="' + TALLY_URL + '"]').forEach(function (a) { a.href = tallyUrl(effective); });
+  }
+
+  function renderAll() { renderNav(); renderAddButtons(); renderCartPage(); renderTallyLinks(); }
 
   document.addEventListener("DOMContentLoaded", function () {
     document.querySelectorAll("[data-add-to-cart]").forEach(function (btn) {
